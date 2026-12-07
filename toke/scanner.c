@@ -39,6 +39,7 @@
 #include <string.h>
 #include <time.h>
 #include <ctype.h>
+#include <limits.h>
 
 #include "macros.h"
 #include "stack.h"
@@ -917,9 +918,20 @@ static void string_remark(char *errmsg_txt)
  *  the calling routine is responsible for ascertaining
  *  the validity of the string being passed.
  */
-static long parse_number(u8 *start, u8 **endptr, int lbase) 
+/* Convert a host-width bit pattern without signed overflow or
+ * implementation-defined unsigned-to-signed conversion. */
+static long number_bits_to_long(unsigned long bits)
 {
-	long val = 0;
+    if (bits <= LONG_MAX)
+        return (long)bits;
+    return -1L - (long)(ULONG_MAX - bits);
+}
+
+static long parse_number(u8 *start, u8 **endptr, int lbase,
+                         bool cell_literal, bool *overflow)
+{
+	unsigned long val = 0;
+	unsigned long limit;
 	bool negative = false ;
 	int  curr;
 	u8 *nptr=start;
@@ -931,6 +943,11 @@ static long parse_number(u8 *start, u8 **endptr, int lbase)
 		nptr++;
 	}
 	
+	/* b(lit) carries 32 bits, independent of host width. Tokenizer
+	 * escapes retain the existing host-long stack semantics. */
+	limit = cell_literal ? (negative ? 0x80000000UL : 0xffffffffUL)
+	                     : (negative ? (unsigned long)LONG_MAX + 1UL : ULONG_MAX);
+	*overflow = false;
 	for (curr = *nptr; (curr = *nptr); nptr++) {
 		if ( curr == '.' )
 			continue;
@@ -946,8 +963,10 @@ static long parse_number(u8 *start, u8 **endptr, int lbase)
 		if (curr >= lbase)
 			break;
 		
-		val *= lbase;
-		val += curr;
+		if (val > (limit - (unsigned long)curr) / (unsigned long)lbase)
+			*overflow = true;
+		/* Continue scanning the complete token; unsigned wrap is defined. */
+		val = val * (unsigned long)lbase + (unsigned long)curr;
 	}
 
 #ifdef DEBUG_SCANNER
@@ -963,7 +982,7 @@ static long parse_number(u8 *start, u8 **endptr, int lbase)
 	{
 		val = -val;
 	}
-	return val;
+	return number_bits_to_long(val);
 }
 
 /* **************************************************************************
@@ -1092,15 +1111,16 @@ static void c_string_escape( u8 **walk)
 	     */
 	    {
 		long lval;
+		bool overflow;
 		u8 *sav_pc = pc;
-		lval=parse_number(pc, &pc, base);
+		lval=parse_number(pc, &pc, base, false, &overflow);
 		val = (u8)lval;
 #ifdef DEBUG_SCANNER
 				if (verbose)
 					printf( "%s:%d: debug: escape code "
 						"0x%x\n",iname, lineno, val);
 #endif
-		if ( lval > 0x0ff )
+		if (overflow || lval < 0 || lval > 0x0ff)
 		{
 		    tokenization_error ( WARNING,
 			"Numeric String after \\ overflows byte.  "
@@ -1286,7 +1306,10 @@ static bool get_sequence(u8 **walk)
 	}
 	if ( ready_to_parse )
 	{
-	    u8 val = parse_number(pval, NULL, 16);
+	    bool overflow;
+	    u8 val = (u8)parse_number(pval, NULL, 16, false, &overflow);
+	    if (overflow)
+	        tokenization_error(TKERROR, "Hex string number exceeds host numeric range.\n");
 	    *((*walk)++)=val;
 #ifdef DEBUG_SCANNER
 		printf(" %02x",val);
@@ -1694,7 +1717,9 @@ bool get_number( long *result)
     long val;
     bool retval = false ;
 
-    val = parse_number(statbuf, &until, base);
+    bool overflow;
+
+    val = parse_number(statbuf, &until, base, !in_tokz_esc, &overflow);
 	
 #ifdef DEBUG_SCANNER
     printf("%s:%d: debug: parsing number: base 0x%x, val 0x%lx, "
@@ -1707,6 +1732,13 @@ bool get_number( long *result)
      */
     if (until==(statbuf+strlen((char *)statbuf)))
     {
+	if (overflow) {
+	    tokenization_error(TKERROR, "%s number exceeds %s range: %s\n",
+	                       in_tokz_esc ? "Tokenizer escape" : "FCode literal",
+	                       in_tokz_esc ? "host numeric" : "32-bit",
+	                       statbuf);
+	    val = 0;
+	}
 	*result=val;
 	retval = true;
     }
@@ -1814,7 +1846,7 @@ static void ascii_right_number( char *in_str)
 {
     u8 nxt_ch;
     char *str_ptr = in_str;
-    long numval = 0;
+    u32 numval = 0;
 
     for ( nxt_ch = (u8)*str_ptr ;
 	    ( nxt_ch = (u8)*str_ptr ) != 0 ;
@@ -1822,7 +1854,7 @@ static void ascii_right_number( char *in_str)
     {
         numval = ( numval << 8 ) + nxt_ch ;
     }
-    deliver_number( numval );
+    deliver_number(number_bits_to_long((unsigned long)numval));
 }
 
 
@@ -1853,7 +1885,7 @@ static void ascii_left_number( char *in_str)
 {
     u8 nxt_ch;
     char *str_ptr = in_str;
-    long numval = 0;
+    u32 numval = 0;
     int shift_amt = 24;
     bool shift_over = false ;
 
@@ -1863,10 +1895,10 @@ static void ascii_left_number( char *in_str)
     {
         if ( shift_over )  numval <<= 8;
 	if ( shift_amt == 0 )  shift_over = true ;
-	numval += ( nxt_ch << shift_amt );
+	numval += ((u32)nxt_ch << shift_amt);
 	if ( shift_amt > 0 ) shift_amt -= 8;
     }
-    deliver_number( numval );
+    deliver_number(number_bits_to_long((unsigned long)numval));
 
 }
 

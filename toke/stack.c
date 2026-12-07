@@ -98,29 +98,13 @@ static void stackerror(bool stat)
  */
 bool min_stack_depth(int mindep)
 {
-    bool retval = true ;
-    long *stack_result;
-
-    stack_result = dstack + mindep;
-    /*
-     *  The above appears counter-intuitive.  However, C compensates
-     *      for the size of the object of a pointer when it handles
-     *      address arithmetic.  A more explicit expression that would
-     *      yield the same result, might look something like this:
-     *
-     *        (long *)((int)dstack + (mindep * sizeof(long)))
-     *
-     *  I doubt that that form would yield tighter code, or otherwise
-     *      represent any material advantage...
-     */
-
-    if ( stack_result > enddstack )
+    /* Check distances before forming any out-of-array pointer. */
+    if (mindep < 0 || mindep > enddstack - dstack)
     {
-	retval = false;
-	stackerror(true);
+        stackerror(true);
+        return false;
     }
-
-    return ( retval );
+    return true;
 }
 
 /*
@@ -128,19 +112,12 @@ bool min_stack_depth(int mindep)
  */
 static bool room_on_stack_for(int newdep)
 {
-    bool retval = true ;
-    long *stack_result;
-
-    stack_result = dstack - newdep;
-    /*  See above note about "counter-intuitive" pointer address arithmetic  */
-
-    if ( stack_result < startdstack )
+    if (newdep < 0 || newdep > dstack - startdstack)
     {
-	retval = false;
-	stackerror(false);
+        stackerror(false);
+        return false;
     }
-
-    return ( retval );
+    return true;
 }
 
 void dpush(long data)
@@ -159,7 +136,7 @@ long dpop(void)
 {
   	long val = 0;
 #ifdef DEBUG_DSTACK
-	printf("dpop: sp=%p, data=0x%lx, ",dstack, *dstack);
+	printf("dpop: sp=%p, ", (void *)dstack);
 #endif
 	if ( min_stack_depth(1) )
 	{

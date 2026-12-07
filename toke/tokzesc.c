@@ -201,9 +201,9 @@ static void tokz_esc_emit_byte ( tic_param_t pfield )
     if ( byt_to_emit != num_on_stk )
     {
         tokenization_error( WARNING,
-	    "Value on stack for %s command is 0x%0x.  "
+	    "Value on stack for %s command is 0x%lx.  "
 		"Truncating to 0x%02x.\n",
-		     strupr(statbuf), num_on_stk, byt_to_emit);
+		     strupr(statbuf), (unsigned long)num_on_stk, byt_to_emit);
     }
     user_emit_byte(byt_to_emit);
 }

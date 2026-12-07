@@ -218,9 +218,10 @@ void user_emit_byte(u8 data)
 void emit_offset(s16 offs)
 {
     /*  Calling routine will test for out-of-range FCode-Offset  */
+	u16 bits = (u16)offs;
 	if (offs16)
-		emit_byte(offs>>8);
-	emit_byte(offs&0xff);
+		emit_byte(bits >> 8);
+	emit_byte(bits & 0xff);
 }
 
 void emit_literal(u32 num)
